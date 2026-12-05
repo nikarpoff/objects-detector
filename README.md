@@ -218,6 +218,7 @@ MODEL_BACKEND=onnx MODEL_NAME=rfdetr-nano ARTIFACTS_PATH=./model uv run python -
 | RT-DETR, RT-DETRv2 из репозитория авторов (`lyuwenyu/RT-DETR`), экспорт в ONNX | Apache-2.0 | да |
 | YOLO, экспортированные в ONNX из `ultralytics` | AGPL-3.0, как исходные веса | как у `ultralytics` |
 | ONNX Runtime (библиотека бэкенда `onnx`) | MIT | да |
+| TensorRT (`tensorrt-cu13`, `tensorrt-cu13-libs` и `tensorrt-cu13-bindings` с индекса NVIDIA, extra `tensorrt`, провайдер `TensorrtExecutionProvider` при `ONNX_TENSORRT=true`; проверено 2026-11-25) | проприетарная, NVIDIA TensorRT Software License Agreement | да, по условиям соглашения NVIDIA; в образы по умолчанию не входит |
 | Grounding DINO Tiny и Base (`IDEA-Research/GroundingDINO`, `IDEA-Research/grounding-dino-{tiny,base}`, `transformers`) | Apache-2.0 | да |
 | PyTorch, torchvision (extras `ultralytics`, `rfdetr`, `grounding-dino`) | BSD-3-Clause | да |
 
@@ -251,9 +252,53 @@ uv run fastapi dev app/main.py
 uv run pytest -q -m "not model"
 ```
 
-Бэкенды - extras: на CPU `uv sync --extra cpu --extra onnx --extra rfdetr` (любой набор из `ultralytics`, `rfdetr`, `onnx`, `grounding-dino`), на GPU - `uv sync --no-dev --extra gpu --extra ultralytics`. Профили `cpu` и `gpu` взаимоисключающие, `onnx` и группа `dev` несут onnxruntime для CPU и с `gpu` не ставятся.
+Бэкенды - extras: на CPU `uv sync --extra cpu --extra onnx --extra rfdetr` (любой набор из `ultralytics`, `rfdetr`, `onnx`, `grounding-dino`), на GPU - `uv sync --no-default-groups --extra gpu --extra ultralytics`. Профили `cpu` и `gpu` взаимоисключающие. Группы по умолчанию - `dev` (pytest) и `smoke` (onnxruntime для CPU, модельный тест AC-54); `onnx` и `smoke` несут onnxruntime для CPU и с `gpu` не ставятся, поэтому с `gpu` группы по умолчанию выключаются: `--no-default-groups`.
 
-Тесты с маркером `model` нужны весам и в быстрый прогон не входят: `uv run pytest tests/test_model_smoke.py -q -m model` проверяет, что nano-модели на CPU находят человека, стул или стол на снимках `tests/data/smoke/` (источники - в `SOURCES.md` там же). Всегда идёт `onnx`/`rfdetr-nano` - onnxruntime есть в группе `dev`; `rfdetr`/`rfdetr-nano` и `ultralytics`/`yolo11n` - если их extra установлен. Веса скачиваются при первом прогоне в `~/.cache/objects-detector`. CI (GitHub Actions) прогоняет быстрые тесты на каждый пуш и PR, а на пуш в `dev`, `main` и тег `v*` публикует образы в `ghcr.io/nikarpoff/objects-detector` с тегами `latest` (ветка `main`), `sha-<7>` и `v<semver>` и суффиксом варианта: `latest-cpu`, `v0.1.0-cuda`. На `dev` собирается только `-cpu`.
+Тесты с маркером `model` нужны весам и в быстрый прогон не входят: `uv run pytest tests/test_model_smoke.py -q -m model` проверяет, что nano-модели на CPU находят человека, стул или стол на снимках `tests/data/smoke/` (источники - в `SOURCES.md` там же). Всегда идёт `onnx`/`rfdetr-nano` - onnxruntime есть в группе `smoke`; `rfdetr`/`rfdetr-nano` и `ultralytics`/`yolo11n` - если их extra установлен. Веса скачиваются при первом прогоне в `~/.cache/objects-detector`. CI (GitHub Actions) прогоняет быстрые тесты на каждый пуш и PR, а на пуш в `dev`, `main` и тег `v*` публикует образы в `ghcr.io/nikarpoff/objects-detector` с тегами `latest` (ветка `main`), `sha-<7>` и `v<semver>` и суффиксом варианта: `latest-cpu`, `v0.1.0-cuda`. На `dev` собирается только `-cpu`.
+
+### Тесты машины моделей
+
+`tests/test_model_machine.py` (маркер `model`) проверяет настоящие веса на CUDA - на машине моделей с видеокартой. Каждый тест первой строкой проверяет видеокарту (`require_cuda()`): без неё он падает за секунды с `CUDA is not available: ...`, до загрузки весов, и не пропускается (AC-30). Видеокарта проверяется через `torch.cuda.is_available()`, у тестов только на onnxruntime - по `CUDAExecutionProvider` среди доступных провайдеров; пустой `CUDA_VISIBLE_DEVICES` - отказ сразу.
+
+| Тест | Что проверяет | Критерий |
+| --- | --- | --- |
+| `test_open_vocabulary_finds_objects_cuda[...]` | YOLO-World `yolov8s-worldv2`, YOLOE `yoloe-11s-seg`, Grounding DINO tiny и base находят человека на `person_path.jpg`, стул или стол на `room_chairs.jpg`, не находят там человека; `unsupported_classes` пуст | AC-13 |
+| `test_backend_runs_half_cuda[...]` | `ultralytics`/`yolo11n`, `rfdetr`/`rfdetr-nano`, `onnx`/`rfdetr-nano`, `grounding_dino`/`grounding-dino-tiny`: `params.half` - `true`, устройство - `cuda`, те же находки | AC-14 |
+| `test_onnx_cuda_provider_cuda` | первый провайдер сессии `onnx` - `CUDAExecutionProvider`; откат на CPU - провал | AC-15 |
+| `test_onnx_tensorrt_provider_cuda` | с `ONNX_TENSORRT=true` первый провайдер - `TensorrtExecutionProvider`; после прогрева в `<ARTIFACTS_PATH>/tensorrt` есть файл движка `*.engine`; второй старт берёт его из кэша, не перезаписывая; откат на CUDA - провал | AC-16 |
+
+Провайдеры проверяются по фактической сессии onnxruntime, а не по настройкам. `ONNX_TENSORRT` тесты задают сами, подменой настроек сервиса; тест TensorRT держит веса и движки во временном каталоге, остальные качают веса в `~/.cache/objects-detector`.
+
+Среда - профиль `gpu`, все бэкенды и TensorRT, без группы `smoke` (её onnxruntime для CPU не ставится вместе с `onnxruntime-gpu`):
+
+```bash
+uv sync --frozen --no-default-groups --group dev --extra gpu --extra ultralytics --extra rfdetr --extra grounding-dino --extra tensorrt
+```
+
+Extra `tensorrt` - TensorRT 10 под CUDA 13 (`tensorrt-cu13` 10.16): `onnxruntime-gpu` 1.32 собран с `libnvinfer.so.10` и CUDA 13. Библиотеки TensorRT лежат колёсами только на индексе NVIDIA (`https://pypi.nvidia.com`), на PyPI - исходный пакет, который скачивает их при сборке. В образы по умолчанию extra не входит: он добавляет несколько гигабайт, а нужен только для `ONNX_TENSORRT=true`. onnxruntime ищет `libnvinfer.so.10` и `libnvonnxparser.so.10` по путям загрузчика, поэтому каталог библиотек колеса добавляется в `LD_LIBRARY_PATH`:
+
+```bash
+export LD_LIBRARY_PATH="$(uv run --no-sync python -c 'import os, tensorrt_libs; print(os.path.dirname(tensorrt_libs.__file__))'):${LD_LIBRARY_PATH}"
+```
+
+Если колёса не совпадут с TensorRT, под который собран onnxruntime, сессия молча уйдёт на CUDA - `test_onnx_tensorrt_provider_cuda` это ловит. Запасной путь - системный TensorRT 10 для CUDA 13 и его каталог `lib` в `LD_LIBRARY_PATH`.
+
+Команды критериев - из корня репозитория сервиса:
+
+```bash
+# AC-13
+uv run --no-sync pytest "tests/test_model_machine.py::test_open_vocabulary_finds_objects_cuda[ultralytics-yolov8s-worldv2]" "tests/test_model_machine.py::test_open_vocabulary_finds_objects_cuda[ultralytics-yoloe-11s-seg]" "tests/test_model_machine.py::test_open_vocabulary_finds_objects_cuda[grounding_dino-grounding-dino-tiny]" "tests/test_model_machine.py::test_open_vocabulary_finds_objects_cuda[grounding_dino-grounding-dino-base]" -q -m model
+# AC-14
+uv run --no-sync pytest "tests/test_model_machine.py::test_backend_runs_half_cuda[ultralytics-yolo11n]" "tests/test_model_machine.py::test_backend_runs_half_cuda[rfdetr-rfdetr-nano]" "tests/test_model_machine.py::test_backend_runs_half_cuda[onnx-rfdetr-nano]" "tests/test_model_machine.py::test_backend_runs_half_cuda[grounding_dino-grounding-dino-tiny]" -q -m model
+# AC-15
+uv run --no-sync pytest "tests/test_model_machine.py::test_onnx_cuda_provider_cuda" -q -m model
+# AC-16
+uv run --no-sync pytest "tests/test_model_machine.py::test_onnx_tensorrt_provider_cuda" -q -m model
+# Без видеокарты все падают за секунды (AC-30)
+CUDA_VISIBLE_DEVICES= uv run --no-sync pytest tests/test_model_machine.py -q -m model -k cuda
+```
+
+Ограничения: тесты держат в видеопамяти одну модель - после теста она освобождается до загрузки следующей. Сервисы, запущенные на той же видеокарте, занимают её память, поэтому тесты лучше гонять при остановленных контейнерах стенда. Первая сборка движка TensorRT идёт несколько минут, тест TensorRT собирает его заново в своём временном каталоге.
 
 ### Устройство
 
@@ -280,7 +325,7 @@ scripts/fetch_weights.py    # веса текущей модели заране�
 tests/
 ├── contract/               # эталонные примеры из Шлюза; правятся только синхронизацией
 ├── data/eval/              # игрушечная разметка для test_eval
-├── data/smoke/             # снимки для test_model_smoke (CC0)
+├── data/smoke/             # снимки для test_model_smoke и test_model_machine (CC0)
 └── test_*.py
 ```
 

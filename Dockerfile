@@ -18,7 +18,7 @@ ARG EXTRAS="gpu ultralytics rfdetr grounding-dino"
 # gpu extras are resolved side by side in it, and --extra picks which one lands.
 COPY pyproject.toml uv.lock .python-version ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv venv /app/.venv --python python3.12 && uv sync --frozen --no-install-project --no-dev --prerelease=allow \
+    uv venv /app/.venv --python python3.12 && uv sync --frozen --no-install-project --no-default-groups --prerelease=allow \
       $(for extra in $EXTRAS; do printf -- '--extra %s ' "$extra"; done)
 
 # Copy code

@@ -75,11 +75,24 @@ grounding-dino = [
   "torch>=2.14.0,<2.15.0",
 ]
 
+# The TensorRT provider of onnxruntime-gpu (ONNX_TENSORRT, AC-16): NVIDIA wheels under
+# a proprietary license, out of the default image. onnxruntime-gpu 1.32 links
+# libnvinfer.so.10 and CUDA 13, so the 10 line for CUDA 13. The libraries are wheels
+# of the NVIDIA index only: on PyPI they are an sdist that downloads them at the build
+tensorrt = [
+  "tensorrt-cu13>=10.16.1.11,<11.0.0",
+  "tensorrt-cu13-libs>=10.16.1.11,<11.0.0",
+]
+
 [dependency-groups]
 dev = [
   "pytest>=9.2.0",
-  # The model smoke test (AC-54) runs the onnx backend: MIT and no torch, so the
-  # fast environment stays light
+]
+
+# The model smoke test (AC-54) runs the onnx backend: MIT and no torch, so the
+# fast environment stays light. A group of its own: onnxruntime for the CPU does
+# not go with the gpu profile, and pytest has to
+smoke = [
   "onnxruntime>=1.32.0,<2.0.0",
 ]
 
@@ -91,8 +104,9 @@ conflicts = [
   [{ extra = "cpu" }, { extra = "gpu" }],
   # onnxruntime and onnxruntime-gpu install the same module
   [{ extra = "onnx" }, { extra = "gpu" }],
-  [{ group = "dev" }, { extra = "gpu" }],
+  [{ group = "smoke" }, { extra = "gpu" }],
 ]
+default-groups = ["dev", "smoke"]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
@@ -104,7 +118,13 @@ name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
+[[tool.uv.index]]
+name = "nvidia"
+url = "https://pypi.nvidia.com"
+explicit = true
+
 [tool.uv.sources]
+tensorrt-cu13-libs = { index = "nvidia" }
 torch = [
   { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
   { index = "pytorch-cu130", extra = "gpu", marker = "sys_platform != 'darwin'" },

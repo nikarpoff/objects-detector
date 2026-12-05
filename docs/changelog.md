@@ -1,5 +1,12 @@
 # Changelog
 
+### v0.1.1
+- Добавлены тесты машины моделей `tests/test_model_machine.py` (маркер `model`, CUDA): модели с открытым словарём на настоящих весах (AC-13), FP16 у всех бэкендов (AC-14), `CUDAExecutionProvider` (AC-15) и TensorRT с кэшем движка (AC-16) по фактической сессии onnxruntime. Без видеокарты тесты падают за секунды с `CUDA is not available`, а не пропускаются (AC-30).
+- onnxruntime для модельного теста AC-54 вынесен из группы `dev` в группу `smoke`; `default-groups = ["dev", "smoke"]`, с профилем `gpu` конфликтует `smoke`, а не `dev` - pytest ставится вместе с `gpu` на машине моделей.
+- Образы ставятся с `--no-default-groups` вместо `--no-dev`: группа `smoke` не попадает в образы, CUDA-образ не упирается в конфликт `smoke` × `gpu`, лёгкий образ (`EXTRAS=""`) остаётся без onnxruntime.
+- Добавлен extra `tensorrt`: `tensorrt-cu13` и `tensorrt-cu13-libs` 10.16.1.11 с индекса NVIDIA (проприетарная лицензия NVIDIA, в образы по умолчанию не входит).
+- README: среда и команды тестов машины моделей, TensorRT в `LD_LIBRARY_PATH`, строка `tensorrt` в таблице лицензий.
+
 ### v0.1.0
 - Добавлены настоящие бэкенды DET-5 с ленивым импортом, каждый - отдельный extra: `ultralytics` (YOLO11, YOLO26, RT-DETR, YOLO-World, YOLOE; AGPL-3.0), `rfdetr` (RF-DETR Nano - Large; Apache-2.0), `onnx` (экспорты YOLO и RT-DETR на onnxruntime без PyTorch: CPU, CUDA, TensorRT по `ONNX_TENSORRT`; известные экспорты `rfdetr-nano`, `rtdetr-r18`, `rtdetrv2-r18` с Hugging Face по коммиту) и `grounding-dino` (Grounding DINO Tiny и Base; Apache-2.0). Реестр проверяет и torch у бэкендов на PyTorch.
 - Добавлен letterbox до фиксированного квадратного входа модели с возвратом рамок в координаты кадра (DET-6, `app/core/detection/letterbox.py`); FP16 на CUDA у всех бэкендов; модели с открытым словарём получают классы из `prompts` при старте.
